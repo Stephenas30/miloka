@@ -60,68 +60,30 @@ using (bucket_id = 'avatars' and auth.uid() is not null);
 
 ---
 
-### 3. **Configuration Google OAuth dans Supabase**
+### 3. **Configuration Google OAuth**
 
-1. Accède à [Google Cloud Console](https://console.cloud.google.com/)
-2. Crée un nouveau projet ou sélectionne un existant
-3. Active **Google+ API**
-4. Crée des **Identifiants OAuth 2.0** :
-   - Type : **Application web**
-   - URIs autorisés :
+Dans [Google Cloud Console](https://console.cloud.google.com/), sélectionne le projet qui contient les identifiants OAuth. Configure l'écran de consentement et, si l'application est en mode test, ajoute les comptes de test autorisés.
+
+Crée deux identifiants OAuth 2.0 :
+
+1. **Application Web** :
+   - Ajoute comme URI de redirection autorisée l'URL de callback indiquée dans Supabase → **Authentication** → **URL Configuration**. Pour le projet configuré dans l'application, elle est :
      ```
      https://ttbhevnvmmizkiuwvvcf.supabase.co/auth/v1/callback
-     http://localhost:3000/auth/v1/callback
      ```
-   - Origines autorisées :
+   - Dans Supabase → **Authentication** → **Providers** → **Google**, active Google et renseigne le **Client ID Web** et son **Client Secret**.
+   - Le Client ID Web est aussi celui utilisé comme `serverClientId` par l'application Android. Le Client Secret reste dans Supabase : ne le mets pas dans l'application.
+
+2. **Android** :
+   - Package actuel de l'application : `com.example.miloka` (voir `android/app/build.gradle.kts`).
+   - Obtiens l'empreinte SHA-1 de chaque clé de signature utilisée :
+     ```powershell
+     cd android
+     .\gradlew.bat signingReport
      ```
-     https://ttbhevnvmmizkiuwvvcf.supabase.co
-     http://localhost:3000
-     ```
+   - Dans Google Cloud Console → **APIs & Services** → **Credentials**, crée un client OAuth de type **Android** avec le package et l'empreinte SHA-1 correspondante. Crée une entrée pour chaque empreinte utilisée (debug, puis release/Play App Signing).
 
-5. Copie le **Client ID** et **Client Secret**
-
-6. Dans Supabase Dashboard → **Authentication** → **Providers** → **Google** :
-   - Colle le **Client ID**
-   - Colle le **Client Secret**
-   - Active le provider
-   - Sauvegarde
-
----
-
-### 3. **Configuration Android (Google Sign-In)**
-
-Ajoute à `android/app/build.gradle` :
-```gradle
-dependencies {
-    // ... autres dépendances
-    implementation 'com.google.android.gms:play-services-auth:21.0.0'
-}
-```
-
-Crée/Mets à jour `android/app/src/main/AndroidManifest.xml` :
-```xml
-<manifest ...>
-    <uses-permission android:name="android.permission.INTERNET" />
-    
-    <application ...>
-        <!-- ... autres configuration -->
-    </application>
-</manifest>
-```
-
-**Obtenir le SHA-1 Fingerprint** (nécessaire pour Google OAuth) :
-```bash
-./gradlew signingReport
-# ou sur Windows
-gradlew.bat signingReport
-```
-
-Ajoute à [Google Cloud Console](https://console.cloud.google.com/) :
-1. **Credentials** → Sélectionne ta clé OAuth Web
-2. **Authorized JavaScript origins** → Ajoute :
-   ```
-   https://ttbhevnvmmizkiuwvvcf.supabase.co
-   ```
+Ne mets pas le SHA-1 dans les origines JavaScript du client Web : il doit être associé à un identifiant OAuth **Android**. L'application utilise `google_sign_in` 7.x et fournit explicitement le Client ID Web ; Firebase et `google-services.json` ne sont pas requis pour ce flux.
 
 ---
 
@@ -156,7 +118,7 @@ Remplace `YOUR_CLIENT_ID` par l'ID de la console Google.
 ### 5. **Dépendances Flutter Ajoutées**
 
 ✅ `supabase_flutter: ^2.15.4`
-✅ `google_sign_in: ^6.2.1`
+✅ `google_sign_in: ^7.2.0`
 ✅ `provider: ^6.1.2`
 
 ---
