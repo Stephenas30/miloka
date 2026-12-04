@@ -74,7 +74,8 @@ class _GameScreenState extends State<GameScreen>
   Offset _playTo = Offset.zero;
   bool _playDropAndSettle = false;
   late final AnimationController _playController;
-  final Duration dealAnimationDuration = const Duration(milliseconds: 200);
+  late final AnimationController _dealController;
+  final Duration dealAnimationDuration = const Duration(milliseconds: 220);
   final Duration playAnimationDuration = const Duration(milliseconds: 450);
   static const Duration dropAnimationDuration = Duration(milliseconds: 200);
   static const double _cardDropAboveTable = 180.0;
@@ -126,6 +127,10 @@ class _GameScreenState extends State<GameScreen>
       vsync: this,
       duration: const Duration(milliseconds: 820),
     );
+    _dealController = AnimationController(
+      vsync: this,
+      duration: dealAnimationDuration,
+    );
     GameWakeLock.acquire();
     gameLogic = BeloteGameLogic(players: players);
 
@@ -169,6 +174,7 @@ class _GameScreenState extends State<GameScreen>
     _inactivityWarningTimer?.cancel();
     GameWakeLock.release();
     _playController.dispose();
+    _dealController.dispose();
     _flybackCtrl?.dispose();
     _dragPos.dispose();
     if (widget.teamId != null) {
@@ -627,6 +633,7 @@ class _GameScreenState extends State<GameScreen>
       for (var i = 0; i < 3; i++) {
         await _dealCardToPlayer(player);
       }
+      await Future.delayed(const Duration(milliseconds: 25));
     }
 
     // Deuxième tour : 2 cartes chacun
@@ -634,6 +641,7 @@ class _GameScreenState extends State<GameScreen>
       for (var i = 0; i < 2; i++) {
         await _dealCardToPlayer(player);
       }
+      await Future.delayed(const Duration(milliseconds: 25));
     }
 
     if (widget.teamId != null && widget.isHost) {
@@ -664,7 +672,8 @@ class _GameScreenState extends State<GameScreen>
     setState(() {
       dealCardAtTarget = true;
     });
-    await Future.delayed(dealAnimationDuration + const Duration(milliseconds: 30));
+    _dealController.forward(from: 0);
+    await Future.delayed(dealAnimationDuration + const Duration(milliseconds: 20));
     if (!mounted) return;
 
     setState(() {
@@ -1252,51 +1261,54 @@ class _GameScreenState extends State<GameScreen>
     return LayoutBuilder(
       builder: (context, constraints) {
         final available = constraints.maxWidth;
-        final overlap = cards.length <= 1
-            ? 0.0
-            : math.min(36.0, (available - cardWidth) / (cards.length - 1));
-        final width = cards.isEmpty
-            ? 0.0
-            : math.min(available, cardWidth + (cards.length - 1) * overlap);
         final canPlay = _isHuman(playerName);
+        // Éventail en véritable arc de cercle : les cartes des extrémités
+        // descendent légèrement et s'inclinent progressivement, comme dans VIP.
+        const fanRadius = 200.0;
+        const stepAngle = 0.12;
+        final center = (cards.length - 1) / 2;
         return SizedBox(
-          height: cardHeight,
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: SizedBox(
-              width: width,
-              child: Stack(
-                alignment: Alignment.centerRight,
-                children: [
-                  for (var i = 0; i < cards.length; i++)
-                    Positioned(
-                      key: _cardKeyFor(cards[i]),
-                      right: (cards.length - 1 - i) * overlap,
-                      child: IgnorePointer(
-                        ignoring: !(canPlay && playable[i]),
-                        child: Opacity(
-                          opacity: identical(_draggingCard, cards[i]) ? 0.0 : 1.0,
-                          child: Listener(
-                            behavior: HitTestBehavior.translucent,
-                            onPointerDown: canPlay && playable[i]
-                                ? (details) => _onCardPointerDown(
-                                      cards[i],
-                                      playerName,
-                                      details,
-                                    )
-                                : null,
-                            child: cachedSvgAsset(
-                              cards[i].assetPath,
-                              width: cardWidth,
-                              height: cardHeight,
-                            ),
+          height: cardHeight + 30,
+          width: double.infinity,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              for (var i = 0; i < cards.length; i++)
+                Positioned(
+                  left: available / 2 -
+                      cardWidth / 2 +
+                      fanRadius * math.sin((i - center) * stepAngle),
+                  top: 6 +
+                      fanRadius *
+                          (1 - math.cos((i - center) * stepAngle)),
+                  child: Transform.rotate(
+                    key: _cardKeyFor(cards[i]),
+                    angle: (i - center) * stepAngle,
+                    alignment: Alignment.center,
+                    child: IgnorePointer(
+                      ignoring: !(canPlay && playable[i]),
+                      child: Opacity(
+                        opacity: identical(_draggingCard, cards[i]) ? 0.0 : 1.0,
+                        child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: canPlay && playable[i]
+                              ? (details) => _onCardPointerDown(
+                                    cards[i],
+                                    playerName,
+                                    details,
+                                  )
+                              : null,
+                          child: cachedSvgAsset(
+                            cards[i].assetPath,
+                            width: cardWidth,
+                            height: cardHeight,
                           ),
                         ),
                       ),
                     ),
-                ],
-              ),
-            ),
+                  ),
+                ),
+            ],
           ),
         );
       },
@@ -1392,7 +1404,7 @@ class _GameScreenState extends State<GameScreen>
   }
 
   Widget _showTrickArea() {
-    final size = MediaQuery.sizeOf(context);
+    final size = _boardSize();
     final played = gameLogic.currentTrick;
     return SizedBox.expand(
       child: Stack(
@@ -1443,12 +1455,13 @@ class _GameScreenState extends State<GameScreen>
   }
 
   Future<void> _dealRemainingCards() async {
+    // Deuxième distribution : les 3 cartes restantes sont animées
+    // individuellement vers chaque joueur, comme lors de la distribution initiale.
     for (var player in gameLogic.order) {
-      await Future.delayed(const Duration(milliseconds: 600), () {
-        setState(() {
-          _giveCards(player, 3);
-        });
-      });
+      for (var i = 0; i < 3; i++) {
+        await _dealCardToPlayer(player);
+      }
+      await Future.delayed(const Duration(milliseconds: 25));
     }
 
     if (widget.teamId != null && widget.isHost) {
@@ -1800,6 +1813,84 @@ class _GameScreenState extends State<GameScreen>
     });
   }
 
+  /// Éventail arrondi générique (utilisé pour Nord, Est et Ouest).
+  /// L'éventail est dessiné "joueur en bas", puis pivoté par l'appelant.
+  Widget _buildFan(
+    List<CardModel> cards, {
+    bool showBack = true,
+    void Function(CardModel)? onCardTap,
+    double cardWidth = 64.0,
+    double cardHeight = 80.0,
+    double maxStep = 14.0,
+    double fanRadius = 300.0,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth;
+        // Même géométrie circulaire pour les mains Nord, Est et Ouest.
+        final stepAngle = cards.length <= 1
+            ? 0.0
+            : math.min(0.10, maxStep / fanRadius);
+        final center = (cards.length - 1) / 2;
+        return SizedBox(
+          height: cardHeight + 24,
+          width: double.infinity,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              for (var i = 0; i < cards.length; i++)
+                Positioned(
+                  left: available / 2 -
+                      cardWidth / 2 +
+                      fanRadius * math.sin((i - center) * stepAngle),
+                  top: 6 +
+                      fanRadius *
+                          (1 - math.cos((i - center) * stepAngle)),
+                  child: Transform.rotate(
+                    angle: (i - center) * stepAngle,
+                    alignment: Alignment.center,
+                    child: GestureDetector(
+                      dragStartBehavior: DragStartBehavior.down,
+                      onTap: onCardTap != null ? () => onCardTap(cards[i]) : null,
+                      child: cachedSvgAsset(
+                        (showBack && onCardTap == null)
+                            ? "assets/images/card/dos.png"
+                            : cards[i].assetPath,
+                        width: cardWidth,
+                        height: cardHeight,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Éventail du joueur du haut (Nord) : dos retourné de 180°, ou face visible
+  /// à l'endroit si c'est un joueur local qui doit pouvoir jouer.
+  Widget _buildNorthFan(
+    List<CardModel> cards, {
+    bool showBack = true,
+    void Function(CardModel)? onCardTap,
+  }) {
+    final fan = _buildFan(cards, showBack: showBack, onCardTap: onCardTap);
+    if (showBack && onCardTap == null) {
+      return RotatedBox(quarterTurns: 2, child: fan);
+    }
+    return fan;
+  }
+
+  /// Éventail latéral : quarterTurns 1 = Ouest (gauche), 3 = Est (droite).
+  Widget _buildSideFan(List<CardModel> cards, {required int quarterTurns}) {
+    return RotatedBox(
+      quarterTurns: quarterTurns,
+      child: _buildFan(cards),
+    );
+  }
+
   Widget _buildOverlapCardsRightToLeft(
     List<CardModel> cards, {
     bool showBack = false,
@@ -1934,6 +2025,13 @@ class _GameScreenState extends State<GameScreen>
     }
   }
 
+  String _playerAtPosition(String pos) {
+    for (final p in const ["Nord", "Est", "Sud", "Ouest"]) {
+      if (_mappedPosition(p) == pos) return p;
+    }
+    return pos;
+  }
+
   Widget _positionedMarker(String player, Color color) {
     final media = MediaQuery.sizeOf(context);
     final w = media.width;
@@ -1947,17 +2045,9 @@ class _GameScreenState extends State<GameScreen>
           child: _playerAvatar(player),
         );
       case "Est":
-        return Positioned(
-          right: 12,
-          top: h * 0.35,
-          child: _playerAvatar(player),
-        );
       case "Ouest":
-        return Positioned(
-          left: 12,
-          top: h * 0.35,
-          child: _playerAvatar(player),
-        );
+        // Dessinés dans la zone de la main latérale (centrés verticalement)
+        return const SizedBox.shrink();
       case "Sud":
       default:
         return Positioned(
@@ -2142,17 +2232,71 @@ class _GameScreenState extends State<GameScreen>
   }
 
   Widget _buildDealAnimation() {
-    return AnimatedAlign(
-      alignment: dealCardAtTarget
-          ? _dealAlignment(animatingDealPlayer!)
-          : Alignment.center,
-      duration: dealAnimationDuration,
-      curve: Curves.easeInOut,
-      child: cachedSvgAsset(
-        "assets/images/card/dos.png",
-        width: 60,
-        height: 80,
-      ),
+    final player = animatingDealPlayer!;
+    return AnimatedBuilder(
+      animation: _dealController,
+      builder: (context, _) {
+        final board = _boardSize();
+        final alignment = _dealAlignment(player);
+        final t = Curves.easeInOutCubic.transform(
+          (dealCardAtTarget ? _dealController.value : 0.0).clamp(0.0, 1.0),
+        );
+
+        // La carte quitte le paquet au centre, décrit une légère courbe,
+        // puis rejoint la zone du joueur avec une petite rotation naturelle.
+        const cardWidth = 60.0;
+        const cardHeight = 80.0;
+        final center = Offset(
+          board.width / 2 - cardWidth / 2,
+          board.height / 2 - cardHeight / 2,
+        );
+        final targetCenter = Offset(
+          (board.width / 2 + alignment.x * (board.width / 2 - 48))
+              .clamp(8.0, board.width - cardWidth - 8.0),
+          (board.height / 2 + alignment.y * (board.height / 2 - 58))
+              .clamp(8.0, board.height - cardHeight - 8.0),
+        );
+        final arcDirection = alignment.y.abs() > alignment.x.abs()
+            ? (alignment.y < 0 ? 1.0 : -1.0)
+            : (alignment.x < 0 ? -1.0 : 1.0);
+        final arc = math.sin(math.pi * t) * 30 * arcDirection;
+        final position = Offset.lerp(center, targetCenter, t)! +
+            (alignment.y.abs() > alignment.x.abs()
+                ? Offset(arc, 0)
+                : Offset(0, arc));
+        // Petite rotation visible pendant tout le trajet, comme une carte
+        // lancée depuis le paquet, puis qui se stabilise à l'arrivée.
+        final rotationDirection =
+            (alignment.x < 0 || alignment.y < 0) ? -1.0 : 1.0;
+        // Rotation jusqu'à environ 90° au milieu du trajet, avec une légère
+        // inclinaison conservée lorsque la carte arrive.
+        const arrivalTilt = 0.18;
+        final rotation = rotationDirection *
+            (math.sin(math.pi * t) * (math.pi / 2 - arrivalTilt / 2) +
+                arrivalTilt * t);
+        final scale = 0.94 + 0.06 * t;
+
+        return Align(
+          alignment: Alignment.center,
+          child: Transform.translate(
+            offset: Offset(
+              position.dx - center.dx,
+              position.dy - center.dy,
+            ),
+            child: Transform.rotate(
+              angle: rotation,
+              child: Transform.scale(
+                scale: scale,
+                child: cachedSvgAsset(
+                  "assets/images/card/dos.png",
+                  width: cardWidth,
+                  height: cardHeight,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -2358,7 +2502,7 @@ class _GameScreenState extends State<GameScreen>
                     SizedBox(
                       height: 120,
                       child: RepaintBoundary(
-                        child: _buildOverlapCardsRightToLeft(
+                        child: _buildNorthFan(
                           gameLogic.playerHand,
                           showBack: true,
                         ),
@@ -2368,7 +2512,7 @@ class _GameScreenState extends State<GameScreen>
                     SizedBox(
                       height: 120,
                       child: RepaintBoundary(
-                        child: _buildOverlapCardsRightToLeft(
+                        child: _buildNorthFan(
                           gameLogic.aiHands[0],
                           showBack: !_isLocalPlayer('Nord'),
                           onCardTap: _isLocalPlayer('Nord')
@@ -2390,20 +2534,44 @@ class _GameScreenState extends State<GameScreen>
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         SizedBox(
-                          width: 80,
-                          child: RepaintBoundary(
-                            child: _buildOverlapCardsTopToBottom(
-                              _isGuestNetworked ? gameLogic.aiHands[1] : gameLogic.aiHands[2],
-                            ),
+                          width: 104,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned.fill(
+                                child: RepaintBoundary(
+                                  child: _buildSideFan(
+                                    _isGuestNetworked ? gameLogic.aiHands[1] : gameLogic.aiHands[2],
+                                    quarterTurns: 1,
+                                  ),
+                                ),
+                              ),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: _playerAvatar(_playerAtPosition("Ouest")),
+                              ),
+                            ],
                           ),
                         ),
                         const Expanded(child: SizedBox.shrink()),
                         SizedBox(
-                          width: 80,
-                          child: RepaintBoundary(
-                            child: _buildOverlapCardsTopToBottom(
-                              _isGuestNetworked ? gameLogic.aiHands[2] : gameLogic.aiHands[1],
-                            ),
+                          width: 104,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned.fill(
+                                child: RepaintBoundary(
+                                  child: _buildSideFan(
+                                    _isGuestNetworked ? gameLogic.aiHands[2] : gameLogic.aiHands[1],
+                                    quarterTurns: 3,
+                                  ),
+                                ),
+                              ),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: _playerAvatar(_playerAtPosition("Est")),
+                              ),
+                            ],
                           ),
                         ),
                       ],
